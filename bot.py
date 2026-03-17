@@ -67,7 +67,7 @@ def download_file(file_id, filename):
         _, done = downloader.next_chunk()
 
 
-@tasks.loop(time=time(hour=18, minute=0))
+@tasks.loop(time=time(hour=16, minute=0))
 async def post_videos():
     channel = client.get_channel(CHANNEL_ID)
 
@@ -76,7 +76,6 @@ async def post_videos():
 
     unposted = [v for v in videos if v["id"] not in posted]
 
-    # dacă nu mai sunt videoclipuri noi → reset
     if len(unposted) < 6:
         posted = []
         save_posted(posted)
@@ -85,23 +84,23 @@ async def post_videos():
     selected = random.sample(unposted, min(6, len(unposted)))
 
     files = []
+    downloaded_filenames = []
 
-for video in selected:
-    filename = video["name"]
+    for video in selected:
+        filename = video["name"]
+        download_file(video["id"], filename)
+        files.append(discord.File(filename))
+        downloaded_filenames.append(filename)
 
-    download_file(video["id"], filename)
+    await channel.send(files=files)
 
-    files.append(discord.File(filename))
-
-# trimite toate odată
-await channel.send(files=files)
-
-# șterge după
-for video in selected:
-    os.remove(video["name"])
-
+    for video in selected:
         posted.append(video["id"])
-        save_posted(posted)
+    save_posted(posted)
+
+    for filename in downloaded_filenames:
+        if os.path.exists(filename):
+            os.remove(filename)
 
 
 @client.event
