@@ -67,7 +67,7 @@ def download_file(file_id, filename):
         _, done = downloader.next_chunk()
 
 
-@tasks.loop(time=time(hour=18, minute=0))
+@tasks.loop(time=time(hour=18, minute=35))
 async def post_videos():
     channel = client.get_channel(CHANNEL_ID)
 
