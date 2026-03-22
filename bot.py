@@ -5,7 +5,6 @@ import io
 import json
 import random
 import tempfile
-from datetime import time, datetime, timedelta
 from pathlib import Path
 
 from google.oauth2 import service_account
@@ -17,17 +16,9 @@ CHANNEL_ID = int(os.getenv("CHANNEL_ID"))
 FOLDER_ID = os.getenv("FOLDER_ID")
 
 # Setează din ENV dacă vrei altă limită. Exemplu: MAX_TOTAL_UPLOAD_MB=45
-MAX_TOTAL_UPLOAD_MB = int(os.getenv("MAX_TOTAL_UPLOAD_MB", "45"))
+MAX_TOTAL_UPLOAD_MB = int(os.getenv("MAX_TOTAL_UPLOAD_MB", "49"))
 MAX_TOTAL_UPLOAD_BYTES = MAX_TOTAL_UPLOAD_MB * 1024 * 1024
 MAX_FILES_PER_POST = 6
-POST_HOUR = int(os.getenv("POST_HOUR", "16"))
-POST_MINUTE = int(os.getenv("POST_MINUTE", "0"))
-BASE_INTERVAL_HOURS = float(os.getenv("BASE_INTERVAL_HOURS", "12"))
-MIN_INTERVAL_HOURS = float(os.getenv("MIN_INTERVAL_HOURS", "3"))
-HIGH_ACTIVITY_THRESHOLD = int(os.getenv("HIGH_ACTIVITY_THRESHOLD", "60"))
-MEDIUM_ACTIVITY_THRESHOLD = int(os.getenv("MEDIUM_ACTIVITY_THRESHOLD", "24"))
-SCHEDULER_CHECK_MINUTES = int(os.getenv("SCHEDULER_CHECK_MINUTES", "10"))
-NEXT_RUN_FILE = "next_run.json"
 
 credentials_info = json.loads(os.getenv("GOOGLE_JSON"))
 credentials = service_account.Credentials.from_service_account_info(
@@ -86,43 +77,6 @@ def get_videos() -> list[dict]:
 
     return videos
 
-
-
-
-def load_next_run() -> datetime | None:
-    if not os.path.exists(NEXT_RUN_FILE):
-        return None
-    try:
-        with open(NEXT_RUN_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        value = data.get("next_run")
-        return datetime.fromisoformat(value) if value else None
-    except (json.JSONDecodeError, OSError, ValueError, TypeError):
-        return None
-
-
-def save_next_run(next_run: datetime) -> None:
-    with open(NEXT_RUN_FILE, "w", encoding="utf-8") as f:
-        json.dump({"next_run": next_run.isoformat()}, f)
-
-
-def get_interval_hours(unposted_count: int) -> float:
-    if unposted_count >= HIGH_ACTIVITY_THRESHOLD:
-        return MIN_INTERVAL_HOURS
-    if unposted_count >= MEDIUM_ACTIVITY_THRESHOLD:
-        return 6.0
-    return BASE_INTERVAL_HOURS
-
-
-def schedule_next_run(unposted_count: int) -> datetime:
-    interval_hours = get_interval_hours(unposted_count)
-    next_run = datetime.now() + timedelta(hours=interval_hours)
-    save_next_run(next_run)
-    print(
-        f"Next post scheduled in {interval_hours:.1f} hours "
-        f"at {next_run.strftime('%Y-%m-%d %H:%M:%S')}"
-    )
-    return next_run
 
 def download_file(file_id: str, target_path: Path) -> None:
     request = service.files().get_media(fileId=file_id)
@@ -208,25 +162,9 @@ async def send_batch(channel: discord.abc.Messageable, selected: list[dict]) -> 
                 print(f"Cleanup error for {path}: {cleanup_error}")
 
 
-@tasks.loop(minutes=SCHEDULER_CHECK_MINUTES)
+@tasks.loop(hours=12)
 async def post_videos():
     try:
-        now = datetime.now()
-        next_run = load_next_run()
-
-        if next_run is None:
-            next_run = datetime.now().replace(
-                hour=POST_HOUR,
-                minute=POST_MINUTE,
-                second=0,
-                microsecond=0,
-            )
-            if now >= next_run:
-                next_run = now
-            save_next_run(next_run)
-
-        if now < next_run:
-            return
         channel = client.get_channel(CHANNEL_ID)
         if channel is None:
             channel = await client.fetch_channel(CHANNEL_ID)
@@ -245,8 +183,6 @@ async def post_videos():
             unposted = videos[:]
             print("Posted list reset because all videos were already used.")
 
-        unposted_count_before_send = len(unposted)
-
         selected = pick_batch(unposted)
 
         if not selected:
@@ -263,14 +199,10 @@ async def post_videos():
             posted_ids.add(video["id"])
         save_posted(list(posted_ids))
 
-        remaining_unposted = max(0, unposted_count_before_send - len(selected))
-        schedule_next_run(remaining_unposted)
-
         print(f"Posted {len(selected)} videos successfully.")
 
     except Exception as e:
         print(f"post_videos error: {type(e).__name__}: {e}")
-        schedule_next_run(HIGH_ACTIVITY_THRESHOLD)
 
 
 @post_videos.before_loop
@@ -281,21 +213,8 @@ async def before_post_videos():
 @client.event
 async def on_ready():
     print(f"Bot online as {client.user}")
-    if load_next_run() is None:
-        first_run = datetime.now().replace(
-            hour=POST_HOUR,
-            minute=POST_MINUTE,
-            second=0,
-            microsecond=0,
-        )
-        if datetime.now() >= first_run:
-            save_next_run(datetime.now())
-        else:
-            save_next_run(first_run)
-
     if not post_videos.is_running():
         post_videos.start()
 
 
 client.run(DISCORD_TOKEN)
-
